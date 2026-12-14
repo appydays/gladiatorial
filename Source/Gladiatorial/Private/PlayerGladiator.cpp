@@ -12,6 +12,7 @@
 #include "InputMappingContext.h"
 #include "InputModifiers.h"
 #include "EngineUtils.h"
+#include "Misc/App.h"
 
 APlayerGladiator::APlayerGladiator()
 {
@@ -381,6 +382,7 @@ void APlayerGladiator::Tick(float DeltaSeconds)
 	}
 
 	UpdateFocus();
+	UpdateShake();
 
 	if (AGladiatorCharacter* Target = LockTarget.Get())
 	{
@@ -403,4 +405,27 @@ void APlayerGladiator::Tick(float DeltaSeconds)
 			}
 		}
 	}
+}
+
+void APlayerGladiator::UpdateShake()
+{
+	// Real time, so the shake keeps going through hit-stop.
+	const float RealDt = FApp::GetDeltaTime();
+	ShakeClock += RealDt;
+	Trauma = FMath::Max(0.f, Trauma - 1.5f * RealDt);
+	const float S = Trauma * Trauma;
+	if (S <= 0.0001f)
+	{
+		Camera->SetRelativeLocationAndRotation(FVector::ZeroVector, FRotator::ZeroRotator);
+		return;
+	}
+	const float T = ShakeClock * 22.f;
+	const float Scale = bFirstPerson ? 0.6f : 1.f;
+	Camera->SetRelativeRotation(FRotator(
+		FMath::PerlinNoise1D(T + 11.f) * 5.f * S * Scale,
+		FMath::PerlinNoise1D(T + 37.f) * 5.f * S * Scale,
+		FMath::PerlinNoise1D(T + 73.f) * 4.f * S * Scale));
+	Camera->SetRelativeLocation(FVector(0.f,
+		FMath::PerlinNoise1D(T + 101.f) * 8.f * S * Scale,
+		FMath::PerlinNoise1D(T + 151.f) * 8.f * S * Scale));
 }

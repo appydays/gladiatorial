@@ -1,4 +1,5 @@
 #include "GladiatorHUD.h"
+#include "GladFX.h"
 #include "GladiatorGameMode.h"
 #include "GladiatorPlayerController.h"
 #include "PlayerGladiator.h"
@@ -130,6 +131,7 @@ void AGladiatorHUD::DrawHUD()
 	{
 		DrawObjective(GM, P);
 		DrawFight(GM, P);
+		DrawFloatTexts();
 		DrawStatus(GM, P);
 		DrawMessages(GM);
 		if (Flow == EGameFlow::Playing)
@@ -523,5 +525,22 @@ void AGladiatorHUD::HandlePointer(AGladiatorGameMode* GM, APlayerGladiator* P)
 			bLookDrag[i] = false;
 		}
 		bWasDown[i] = bDown;
+	}
+}
+
+void AGladiatorHUD::DrawFloatTexts()
+{
+	const UGladFXSubsystem* FX = UGladFXSubsystem::Get(this);
+	if (!FX) return;
+	for (const FGladFloatText& T : FX->GetFloatTexts())
+	{
+		const FVector Sc = Project(T.WorldPos, false);
+		if (Sc.Z <= 0.f) continue;
+		const float U = T.Age / T.Life;
+		// Pop in, hold, fade out.
+		const float Pop = U < 0.12f ? FMath::Lerp(1.6f, 1.f, U / 0.12f) : 1.f;
+		FLinearColor C = T.Colour;
+		C.A = U > 0.6f ? 1.f - (U - 0.6f) / 0.4f : 1.f;
+		Text(T.Text, Sc.X, Sc.Y, C, 1.5f * Pop, true, true);
 	}
 }

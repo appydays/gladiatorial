@@ -43,6 +43,9 @@ Gains are multiplied by `max(0.08, 1 − stat/70)`, so the first points come fas
 | Heavy blow | 26 | 1.15 s, impact at 55% | ×1.9 damage, always staggers, breaks guards. Has hyper-armour after 25% |
 | Shield | drain per hit | hold | blocks 92% of a light and 70% of a heavy. The guard breaks at 0 stamina |
 | Roll | 20 | 0.5 s, invulnerable for the first 0.38 s | can cancel attack recovery, not wind-up |
+| **Parry** | none (refunds 10) | raise the shield within 0.16 s + Agility/600 before the blow lands | no damage. The attacker staggers for 1.05 s (1.3 s on a heavy) and is open to a **riposte** (×1.6 damage). Spamming the guard (two raises within 0.5 s) never parries. AI parries a fresh guard with chance Skill/160 |
+
+**Feel (M1):** every blow has hit-stop (0.04–0.14 s of near-frozen time), trauma-based camera shake, synthesized sound, sparks on shields and moderate blood: droplets, sand stains, wounds on the body, and a pool under the fallen. A killing blow plays almost a second of slow motion. The crowd's volume follows the fight and roars on big moments. Blood, shake and hit-stop each have a switch in Settings.
 
 AI chance to block a read wind-up is 0.15 + 0.65 × Skill/60. Chance to dodge is Agility/140. Aggression comes from Skill. Opponents punish staggers.
 
@@ -86,15 +89,15 @@ Mobile plan: Unreal's mobile renderer turns off Lumen automatically. Keep the in
 | Milestone | Content |
 |---|---|
 | **M0: vertical slice (done)** | Full loop: chores, stats, training, 11 bouts, 3 towns, saves, touch/gamepad/KBM |
-| M1: feel | Hero MetaHuman and combat anim set, hit-stop, camera shake, sound, blood decals, parry on perfect-timed block |
+| **M1: feel (code done; art pending)** | Done: hit-stop, camera shake, parry and riposte, synthesized sound and ambience, moderate blood with an off switch, settings menu, and the **Gladiatorial Art** slots for Fab meshes, anim blueprint, montages and sounds. To do: buy and slot in the Fab hero, animations and sounds (see `Docs/ArtPipeline.md`) |
 | M2: depth | Fighting-style choice (Murmillo / Thraex / Retiarius move-sets), net and trident mechanics, stamina-based limb wounds, more chore variety (mini-games: harvest rhythm, carry-balance) |
 | M3: world | Real Roman environments, day/night NPC schedules, characters with dialogue (the children, a rival slave, a lanista who buys your contract), side stories |
 | M4: the long game | Seasons and festivals (Saturnalia, the Ludi Romani), multi-bout game days, animal hunts (venationes), a chariot sub-plot, the choice to buy freedom early or keep fighting |
 | M5: ship | Platform packaging, performance passes per device, cloud saves, accessibility, localisation (EN/IT/DE/FR/ES) |
 
-## 9. Open decisions for the owner
+## 9. Decisions (settled 14 Dec 2026)
 
-1. **Art budget:** Fab marketplace kits (fast, cheaper) vs commissioned assets (unique look).
-2. **Death:** current design is a reload from the pre-bout save; an optional "Ironman" permadeath mode fits the theme.
-3. **Tone and age rating:** blood and gore level decides the PEGI/ESRB rating, which matters for mobile stores.
-4. **Monetisation** (premium vs free-to-start) affects how the economy should be tuned.
+1. **Art:** Fab marketplace kits. See `Docs/ArtPipeline.md`.
+2. **Death:** reload from the save made before the bout.
+3. **Tone and rating:** moderate blood, rated 13+ or 18+, not aimed at children. Blood can be switched off in Settings.
+4. **Monetisation:** a one-off premium price. The economy is tuned for fair progress, with no paid shortcuts or grind gates.

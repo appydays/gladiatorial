@@ -7,6 +7,13 @@
 #include "Materials/MaterialInstanceDynamic.h"
 #include "EngineUtils.h"
 #include "AIController.h"
+#include "GladFX.h"
+#include "GladArtSettings.h"
+#include "PlayerGladiator.h"
+#include "Animation/AnimInstance.h"
+#include "Animation/AnimMontage.h"
+#include "Components/SkeletalMeshComponent.h"
+#include "Engine/SkeletalMesh.h"
 
 namespace
 {
@@ -184,6 +191,83 @@ void AGladiatorCharacter::BuildLook(EFighterStyle InStyle, const FLinearColor& T
 	Manica->SetVisibility(bGladiator);
 	Greave->SetVisibility(bGladiator && Style != EFighterStyle::Retiarius);
 	SetArmed(bArmed);
+	ApplyArt(bFemale);
+}
+
+void AGladiatorCharacter::ApplyArt(bool bFemale)
+{
+	const UGladArtSettings* Art = UGladArtSettings::Get();
+	if (!Art) return;
+
+	TSoftObjectPtr<USkeletalMesh> Slot;
+	if (Cast<APlayerGladiator>(this))
+	{
+		Slot = bFemale && !Art->HeroFemaleMesh.IsNull() ? Art->HeroFemaleMesh : Art->HeroMaleMesh;
+	}
+	else if (Style == EFighterStyle::Slave)
+	{
+		Slot = Art->TownsfolkMesh;
+	}
+	else
+	{
+		Slot = !Art->GladiatorMesh.IsNull() ? Art->GladiatorMesh : Art->HeroMaleMesh;
+	}
+	USkeletalMesh* Mesh = Slot.IsNull() ? nullptr : Slot.LoadSynchronous();
+	if (!Mesh) return;   // keep the placeholder
+
+	USkeletalMeshComponent* M = GetMesh();
+	M->SetSkeletalMesh(Mesh);
+	if (UClass* Anim = Art->AnimClass.IsNull() ? nullptr : Art->AnimClass.LoadSynchronous())
+	{
+		M->SetAnimInstanceClass(Anim);
+	}
+	M->SetRelativeLocationAndRotation(Art->MeshOffset, Art->MeshRotation);
+	M->SetVisibility(true);
+	M->SetOwnerNoSee(false);
+	bUseSkeletal = true;
+
+	// Hide the primitive body; keep the weapon and shield and move them to the hands.
+	for (UStaticMeshComponent* C : { Torso.Get(), Belt.Get(), Skirt.Get(), Head.Get(), Hair.Get(), Helmet.Get(), Crest.Get(),
+		ArmL.Get(), ArmR.Get(), Manica.Get(), LegL.Get(), LegR.Get(), Greave.Get() })
+	{
+		if (C) C->SetVisibility(false);
+	}
+	if (M->DoesSocketExist(Art->WeaponSocket))
+	{
+		HandR->AttachToComponent(M, FAttachmentTransformRules::SnapToTargetNotIncludingScale, Art->WeaponSocket);
+	}
+	if (M->DoesSocketExist(Art->ShieldSocket))
+	{
+		HandL->AttachToComponent(M, FAttachmentTransformRules::SnapToTargetNotIncludingScale, Art->ShieldSocket);
+	}
+}
+
+void AGladiatorCharacter::PlayStateMontage(ECombatState NewState, float Duration)
+{
+	if (!bUseSkeletal) return;
+	const UGladArtSettings* Art = UGladArtSettings::Get();
+	const TSoftObjectPtr<UAnimMontage>* Slot = nullptr;
+	switch (NewState)
+	{
+	case ECombatState::LightAttack: Slot = &Art->LightAttackMontage; break;
+	case ECombatState::HeavyAttack: Slot = &Art->HeavyAttackMontage; break;
+	case ECombatState::Blocking: Slot = &Art->BlockMontage; break;
+	case ECombatState::Dodging: Slot = &Art->DodgeMontage; break;
+	case ECombatState::Staggered: Slot = &Art->HitReactMontage; break;
+	case ECombatState::Dead: Slot = &Art->DeathMontage; break;
+	case ECombatState::Working: Slot = &Art->WorkMontage; break;
+	default: break;
+	}
+	UAnimMontage* Montage = Slot && !Slot->IsNull() ? Slot->LoadSynchronous() : nullptr;
+	if (!Montage)
+	{
+		// Back to locomotion when a state without a montage begins (e.g. Idle after a block).
+		if (NewState == ECombatState::Idle) StopAnimMontage();
+		return;
+	}
+	// Stretch the clip to the gameplay timing so balance never depends on the art.
+	const float Rate = Duration > 0.f ? Montage->GetPlayLength() / Duration : 1.f;
+	PlayAnimMontage(Montage, Rate);
 }
 
 void AGladiatorCharacter::SetArmed(bool bInArmed)
@@ -202,6 +286,10 @@ void AGladiatorCharacter::SetHeadHiddenForOwner(bool bHidden)
 	for (UStaticMeshComponent* C : { Head.Get(), Hair.Get(), Helmet.Get(), Crest.Get(), Torso.Get() })
 	{
 		if (C) C->SetOwnerNoSee(bHidden);
+	}
+	for (UStaticMeshComponent* W : Wounds)
+	{
+		if (W) W->SetOwnerNoSee(bHidden);
 	}
 }
 
@@ -260,6 +348,81 @@ void AGladiatorCharacter::EnterState(ECombatState NewState, float Duration)
 	StateTime = 0.f;
 	StateDuration = Duration;
 	bHitDone = false;
+	bSwingSoundDone = false;
+	PlayStateMontage(NewState, Duration);
+}
+
+bool AGladiatorCharacter::IsOpenToRiposte() const
+{
+	return State == ECombatState::Staggered && GetWorld() && GetWorld()->GetTimeSeconds() < RiposteUntil;
+}
+
+void AGladiatorCharacter::AddWound(const FVector& WorldPos)
+{
+	if (!Spine || !Torso) return;
+	if (bUseSkeletal)
+	{
+		// Real art should use a blood decal or a mask in the skin material; meanwhile pin a
+		// small mark to the nearest bone.
+		USkeletalMeshComponent* M = GetMesh();
+		const FName Bone = M->FindClosestBone(WorldPos);
+		if (Bone.IsNone() || Wounds.Num() >= 8) return;
+		UStaticMeshComponent* W = NewObject<UStaticMeshComponent>(this);
+		W->SetStaticMesh(GladAssets::Sphere());
+		W->SetWorldLocation(M->GetBoneLocation(Bone) + (WorldPos - M->GetBoneLocation(Bone)).GetClampedToMaxSize(12.f));
+		W->SetWorldScale3D(FVector(0.05f, 0.05f, 0.08f));
+		W->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		W->SetCastShadow(false);
+		W->SetMaterial(0, GladAssets::MakeTint(this, FLinearColor(0.22f, 0.01f, 0.01f)));
+		W->RegisterComponent();
+		W->AttachToComponent(M, FAttachmentTransformRules::KeepWorldTransform, Bone);
+		Wounds.Add(W);
+		return;
+	}
+	if (Wounds.Num() >= 8)
+	{
+		// Re-use the oldest mark.
+		UStaticMeshComponent* Old = Wounds[0];
+		Wounds.RemoveAt(0);
+		if (Old) Old->DestroyComponent();
+	}
+	// Project the hit point onto the torso box (half extents 13 x 21 x 30, centred 30 up the spine).
+	const FVector Centre(0, 0, 30);
+	const FVector Local = Spine->GetComponentTransform().InverseTransformPosition(WorldPos) - Centre;
+	FVector D = Local.GetSafeNormal();
+	if (D.IsNearlyZero()) D = FVector(1, 0, 0);
+	const FVector Half(13.5f, 21.5f, 26.f);
+	const float T = FMath::Min3(Half.X / FMath::Max(0.001f, FMath::Abs(D.X)), Half.Y / FMath::Max(0.001f, FMath::Abs(D.Y)), Half.Z / FMath::Max(0.001f, FMath::Abs(D.Z)));
+	const FVector P = Centre + D * T + FVector(0, 0, FMath::FRandRange(-6.f, 6.f));
+	// Flatten along whichever face the point landed on.
+	FVector Scale(0.07f, 0.07f, 0.07f);
+	const FVector A = (D * T).GetAbs();
+	if (A.X >= Half.X - 0.1f) Scale.X = 0.015f;
+	else if (A.Y >= Half.Y - 0.1f) Scale.Y = 0.015f;
+	else Scale.Z = 0.015f;
+	Scale *= FMath::FRandRange(0.7f, 1.3f);
+	Scale.Z *= FMath::FRandRange(1.f, 2.f);   // runs downward a little
+
+	UStaticMeshComponent* W = NewObject<UStaticMeshComponent>(this);
+	W->SetupAttachment(Spine);
+	W->SetStaticMesh(GladAssets::Sphere());
+	W->SetRelativeLocation(P);
+	W->SetRelativeScale3D(Scale);
+	W->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	W->SetCastShadow(false);
+	W->SetMaterial(0, GladAssets::MakeTint(this, FLinearColor(0.22f, 0.01f, 0.01f)));
+	W->SetOwnerNoSee(Torso->bOwnerNoSee);
+	W->RegisterComponent();
+	Wounds.Add(W);
+}
+
+void AGladiatorCharacter::ClearWounds()
+{
+	for (UStaticMeshComponent* W : Wounds)
+	{
+		if (W) W->DestroyComponent();
+	}
+	Wounds.Empty();
 }
 
 bool AGladiatorCharacter::TryLightAttack()
@@ -282,7 +445,13 @@ bool AGladiatorCharacter::TryHeavyAttack()
 
 void AGladiatorCharacter::SetBlocking(bool bInWantsBlock)
 {
+	const bool bWasWanting = bWantsBlock;
 	bWantsBlock = bInWantsBlock && bArmed;
+	if (bWantsBlock && !bWasWanting)
+	{
+		PrevBlockStartedAt = BlockStartedAt;
+		BlockStartedAt = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.0;
+	}
 	if (bWantsBlock && State == ECombatState::Idle)
 	{
 		EnterState(ECombatState::Blocking, 0.f);
@@ -309,6 +478,10 @@ bool AGladiatorCharacter::TryDodge(const FVector& WorldDirection)
 	}
 	DodgeDirection = Dir;
 	EnterState(ECombatState::Dodging, 0.5f);
+	if (UGladFXSubsystem* FX = UGladFXSubsystem::Get(this))
+	{
+		FX->OnDodge(GetActorLocation() - FVector(0, 0, 85));
+	}
 	LaunchCharacter(Dir * (700.f + Agility * 6.f) + FVector(0, 0, 120.f), true, true);
 	return true;
 }
@@ -328,11 +501,15 @@ void AGladiatorCharacter::Revive(float HealthFraction)
 	GetCharacterMovement()->SetMovementMode(MOVE_Walking);
 	PoseBodyRoll = 0.f;
 	PoseBodyPitch = 0.f;
+	RiposteUntil = -10.0;
+	ClearWounds();
 }
 
-void AGladiatorCharacter::ReceiveHit(AGladiatorCharacter* Attacker, float Damage, bool bHeavy)
+void AGladiatorCharacter::ReceiveHit(AGladiatorCharacter* Attacker, float Damage, bool bHeavy, bool bCrit)
 {
 	if (State == ECombatState::Dead || bInvulnerable) return;
+	UGladFXSubsystem* FX = UGladFXSubsystem::Get(this);
+	const double Now = GetWorld()->GetTimeSeconds();
 
 	// Dodge roll: invulnerable for most of it.
 	if (State == ECombatState::Dodging && StateTime < 0.38f) return;
@@ -341,6 +518,32 @@ void AGladiatorCharacter::ReceiveHit(AGladiatorCharacter* Attacker, float Damage
 	const bool bFacing = FVector::DotProduct(GetActorForwardVector(), ToAttacker) > 0.25f;
 	bool bBlocked = false;
 	bool bGuardBroken = false;
+
+	// Parry: the guard came up just before the blow landed. Spamming the guard doesn't count.
+	if (State == ECombatState::Blocking && bFacing && Attacker && bArmed)
+	{
+		const bool bFresh = Now - BlockStartedAt <= ParryWindow() && BlockStartedAt - PrevBlockStartedAt > 0.5;
+		const bool bSkilled = IsPlayerControlled() || FMath::FRand() < Skill / 160.f;
+		if (bFresh && bSkilled)
+		{
+			Attacker->EnterState(ECombatState::Staggered, bHeavy ? 1.3f : 1.05f);
+			Attacker->RiposteUntil = Now + 1.4;
+			Attacker->LaunchCharacter(ToAttacker * 260.f, true, false);
+			Stamina = FMath::Min(GetMaxStamina(), Stamina + 10.f);
+			OnParry.Broadcast(this, Attacker);
+			if (FX) FX->OnHit(Attacker, this, EGladHitResult::Parried, 0.f, bHeavy, false, false, !bUsesScutum);
+			return;
+		}
+	}
+
+	// Riposte: a fighter who was just parried takes extra punishment.
+	bool bRiposte = false;
+	if (IsOpenToRiposte())
+	{
+		bRiposte = true;
+		Damage *= 1.6f;
+		RiposteUntil = -10.0;
+	}
 
 	if (State == ECombatState::Blocking && bFacing)
 	{
@@ -370,6 +573,13 @@ void AGladiatorCharacter::ReceiveHit(AGladiatorCharacter* Attacker, float Damage
 		Attacker->OnHitLanded.Broadcast(Attacker, this, Damage, bBlocked);
 		const FVector Push = -ToAttacker * (bBlocked ? 250.f : (bHeavy ? 650.f : 320.f));
 		LaunchCharacter(Push, true, false);
+	}
+
+	const bool bKilled = Health <= 0.f && !bNonLethal;
+	if (FX)
+	{
+		const EGladHitResult R = bGuardBroken ? EGladHitResult::GuardBroken : (bBlocked ? EGladHitResult::Blocked : EGladHitResult::Hit);
+		FX->OnHit(Attacker, this, R, Damage, bHeavy, bCrit || bRiposte, bKilled, !bUsesScutum, bRiposte ? TEXT("Riposte!") : nullptr);
 	}
 
 	if (Health <= 0.f)
@@ -410,7 +620,8 @@ void AGladiatorCharacter::DoHitCheck(bool bHeavy)
 	const FVector Fwd = GetActorForwardVector();
 
 	float Damage = GladData::WeaponDamage(WeaponTier) * (1.f + Strength / 40.f) * (bHeavy ? 1.9f : 1.f) * FMath::FRandRange(0.9f, 1.1f);
-	if (FMath::FRand() < Skill / 220.f)
+	const bool bCrit = FMath::FRand() < Skill / 220.f;
+	if (bCrit)
 	{
 		Damage *= 1.5f;
 	}
@@ -424,7 +635,7 @@ void AGladiatorCharacter::DoHitCheck(bool bHeavy)
 		const float Dist = To.Size2D();
 		if (Dist > Reach + 34.f) continue;
 		if (FVector::DotProduct(Fwd, To.GetSafeNormal2D()) < CosCone) continue;
-		Other->ReceiveHit(this, Damage, bHeavy);
+		Other->ReceiveHit(this, Damage, bHeavy, bCrit);
 	}
 
 	// Training posts
@@ -436,6 +647,10 @@ void AGladiatorCharacter::DoHitCheck(bool bHeavy)
 		if (To.Size2D() > Reach + 30.f) continue;
 		if (FVector::DotProduct(Fwd, To.GetSafeNormal2D()) < CosCone) continue;
 		Post->OnStruck(this, bHeavy);
+		if (UGladFXSubsystem* FX = UGladFXSubsystem::Get(this))
+		{
+			FX->OnPalusStruck(Post->GetActorLocation(), To, bHeavy);
+		}
 		OnHitLanded.Broadcast(this, Post, Damage, false);
 	}
 }
@@ -463,6 +678,11 @@ void AGladiatorCharacter::UpdateCombat(float Dt)
 	{
 		const bool bHeavy = State == ECombatState::HeavyAttack;
 		const float ImpactAt = StateDuration * (bHeavy ? 0.55f : 0.45f);
+		if (!bSwingSoundDone && StateTime >= ImpactAt - (bHeavy ? 0.2f : 0.12f))
+		{
+			bSwingSoundDone = true;
+			if (UGladFXSubsystem* FX = UGladFXSubsystem::Get(this)) FX->OnSwing(this, bHeavy);
+		}
 		if (!bHitDone && StateTime >= ImpactAt)
 		{
 			bHitDone = true;
@@ -526,6 +746,18 @@ void AGladiatorCharacter::UpdatePose(float Dt)
 	const float MoveAlpha = FMath::Clamp(Speed / 450.f, 0.f, 1.5f);
 	WalkPhase += Dt * (4.f + Speed * 0.012f);
 	const float Swing = FMath::Sin(WalkPhase);
+
+	// A footstep each time the legs pass each other.
+	const float StepSign = FMath::Sign(Swing);
+	if (StepSign != LastStepSign && Speed > 80.f && GetCharacterMovement()->IsMovingOnGround() && State != ECombatState::Dodging)
+	{
+		if (UGladFXSubsystem* FX = UGladFXSubsystem::Get(this))
+		{
+			FX->OnFootstep(GetActorLocation() - FVector(0, 0, 88), FMath::Clamp(Speed / 450.f, 0.4f, 1.3f) * (IsPlayerControlled() ? 1.f : 0.7f));
+		}
+	}
+	LastStepSign = StepSign;
+	if (bUseSkeletal) return;   // the anim blueprint and montages pose the body
 
 	FRotator TargetL(0, 0, 0), TargetR(0, 0, 0);
 	FRotator TargetHipL(Swing * 32.f * MoveAlpha, 0, 0);

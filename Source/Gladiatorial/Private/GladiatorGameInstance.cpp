@@ -3,6 +3,29 @@
 #include "Gladiatorial.h"
 #include "Kismet/GameplayStatics.h"
 
+void UGladiatorGameInstance::Init()
+{
+	Super::Init();
+	LoadSettings();
+}
+
+void UGladiatorGameInstance::LoadSettings()
+{
+	if (!UGameplayStatics::DoesSaveGameExist(SettingsSlot, 0)) return;
+	if (UGladSettingsSave* S = Cast<UGladSettingsSave>(UGameplayStatics::LoadGameFromSlot(SettingsSlot, 0)))
+	{
+		Settings = S->Settings;
+	}
+}
+
+void UGladiatorGameInstance::SaveSettings()
+{
+	if (bNoSave) return;
+	UGladSettingsSave* S = Cast<UGladSettingsSave>(UGameplayStatics::CreateSaveGameObject(UGladSettingsSave::StaticClass()));
+	S->Settings = Settings;
+	UGameplayStatics::SaveGameToSlot(S, SettingsSlot, 0);
+}
+
 void UGladiatorGameInstance::NewGame(const FString& Name, bool bFemale)
 {
 	Profile = FGladiatorProfile();

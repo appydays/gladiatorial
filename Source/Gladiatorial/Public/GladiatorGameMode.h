@@ -107,6 +107,7 @@ protected:
 	void OpenMenu(const FMenu& NewMenu);
 	void CloseMenu();
 	void ShowTitle();
+	void ShowSettings(bool bFromTitle);
 	void ShowCharacterSelect();
 	void StartPlaying(bool bNewGame);
 	void ReloadLocation();
@@ -148,6 +149,7 @@ protected:
 	bool bPhotoTour = false;
 	float TourClock = 0.f;
 	int32 TourStep = 0;
+	TArray<TPair<double, TFunction<void()>>> TourTimers;
 
 	UPROPERTY() TObjectPtr<AWorldBuilder> World;
 	UPROPERTY() TObjectPtr<AOpponentGladiator> Opponent;
@@ -173,4 +175,7 @@ protected:
 	bool bWarnedLate = false;
 	FName LastTask;
 	int32 LastAgeWhole = 0;
+	int32 LastDenarii = -1;
+	bool bParryTipShown = false;
+	int32 SettingsCursor = 0;
 };

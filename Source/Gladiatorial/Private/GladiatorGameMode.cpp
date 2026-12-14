@@ -7,6 +7,7 @@
 #include "Interactable.h"
 #include "WorldBuilder.h"
 #include "GladAssets.h"
+#include "GladFX.h"
 #include "Gladiatorial.h"
 #include "GameFramework/PlayerStart.h"
 #include "GameFramework/CharacterMovementComponent.h"
@@ -151,6 +152,7 @@ void AGladiatorGameMode::MenuMove(int32 Delta)
 		MenuIndex = (MenuIndex + Delta + N) % N;
 		if (Menu.Options[MenuIndex].bEnabled) break;
 	}
+	if (UGladFXSubsystem* FX = UGladFXSubsystem::Get(this)) FX->PlayUISound(EGladSound::Click, 0.6f);
 }
 
 void AGladiatorGameMode::MenuConfirm()
@@ -172,6 +174,7 @@ void AGladiatorGameMode::MenuChoose(int32 Index)
 	if (!Menu.Options.IsValidIndex(Index) || !Menu.Options[Index].bEnabled) return;
 	// Copy the action out: it may open another menu and replace this one.
 	TFunction<void()> Action = Menu.Options[Index].Action;
+	if (UGladFXSubsystem* FX = UGladFXSubsystem::Get(this)) FX->PlayUISound(EGladSound::Click);
 	CloseMenu();
 	if (Action)
 	{
@@ -210,6 +213,7 @@ void AGladiatorGameMode::TogglePause()
 	M.Body = FString::Printf(TEXT("Day %d, %s"), Profile().Day, *GladData::LocationName(Profile().Location));
 	M.Options.Add({ TEXT("Resume"), true, [] {} });
 	M.Options.Add({ TEXT("Character profile"), FightPhase == EFightPhase::None, [this] { Flow = EGameFlow::Profile; } });
+	M.Options.Add({ TEXT("Settings"), true, [this] { ShowSettings(false); } });
 	M.Options.Add({ TEXT("Save game"), FightPhase == EFightPhase::None, [this] {
 		Notify(GI()->SaveProfile() ? TEXT("Game saved.") : TEXT("Saving failed!"), Gold);
 	} });
@@ -224,6 +228,44 @@ void AGladiatorGameMode::TogglePause()
 		UKismetSystemLibrary::QuitGame(this, GetWorld()->GetFirstPlayerController(), EQuitPreference::Quit, false);
 	} });
 #endif
+	OpenMenu(M);
+}
+
+void AGladiatorGameMode::ShowSettings(bool bFromTitle)
+{
+	FGladSettings& S = GI()->Settings;
+	FMenu M;
+	M.bTitleScreen = bFromTitle;
+	M.Title = TEXT("Settings");
+	M.Body = TEXT("Blood is moderate by default. Turning it off replaces it with dust and leaves the bodies clean.");
+	auto Reopen = [this, bFromTitle] { GI()->SaveSettings(); ShowSettings(bFromTitle); MenuIndex = SettingsCursor; };
+	M.Options.Add({ FString::Printf(TEXT("Volume: %d%%"), FMath::RoundToInt(S.MasterVolume * 100.f)), true, [this, Reopen] {
+		SettingsCursor = 0;
+		float& V = GI()->Settings.MasterVolume;
+		V = V > 0.95f ? 0.f : FMath::Min(1.f, FMath::RoundToFloat(V * 4.f + 1.f) / 4.f);
+		Reopen();
+	} });
+	M.Options.Add({ FString::Printf(TEXT("Blood: %s"), S.bBlood ? TEXT("Moderate") : TEXT("Off")), true, [this, Reopen] {
+		SettingsCursor = 1;
+		GI()->Settings.bBlood = !GI()->Settings.bBlood;
+		if (!GI()->Settings.bBlood)
+		{
+			if (UGladFXSubsystem* FX = UGladFXSubsystem::Get(this)) FX->ClearStains();
+			for (TActorIterator<AGladiatorCharacter> It(GetWorld()); It; ++It) It->ClearWounds();
+		}
+		Reopen();
+	} });
+	M.Options.Add({ FString::Printf(TEXT("Camera shake: %s"), S.bCameraShake ? TEXT("On") : TEXT("Off")), true, [this, Reopen] {
+		SettingsCursor = 2;
+		GI()->Settings.bCameraShake = !GI()->Settings.bCameraShake;
+		Reopen();
+	} });
+	M.Options.Add({ FString::Printf(TEXT("Hit-stop (impact freeze): %s"), S.bHitStop ? TEXT("On") : TEXT("Off")), true, [this, Reopen] {
+		SettingsCursor = 3;
+		GI()->Settings.bHitStop = !GI()->Settings.bHitStop;
+		Reopen();
+	} });
+	M.Options.Add({ TEXT("Back"), true, [this, bFromTitle] { if (bFromTitle) ShowTitle(); else TogglePause(); } });
 	OpenMenu(M);
 }
 
@@ -252,6 +294,7 @@ void AGladiatorGameMode::ShowTitle()
 		} });
 	}
 	M.Options.Add({ TEXT("New life"), true, [this] { ShowCharacterSelect(); } });
+	M.Options.Add({ TEXT("Settings"), true, [this] { ShowSettings(true); } });
 #if !PLATFORM_IOS
 	M.Options.Add({ TEXT("Quit"), true, [this] {
 		UKismetSystemLibrary::QuitGame(this, GetWorld()->GetFirstPlayerController(), EQuitPreference::Quit, false);
@@ -413,6 +456,7 @@ void AGladiatorGameMode::Sleep(bool bPassedOut, bool bAfterDefeat)
 	P.AgeYears += 1.f / GladData::DaysPerYear;
 	PalusHits = 0;
 	bWarnedLate = false;
+	if (APlayerGladiator* Sleeper = GetPlayer()) Sleeper->ClearWounds();
 
 	ApplyProfileToPlayer();
 	if (APlayerGladiator* Pl = GetPlayer())
@@ -463,13 +507,43 @@ void AGladiatorGameMode::Tick(float DeltaSeconds)
 
 	if (bPhotoTour)
 	{
+		const double Now = FPlatformTime::Seconds();
+		for (int32 i = 0; i < TourTimers.Num(); )
+		{
+			if (Now >= TourTimers[i].Key)
+			{
+				TFunction<void()> Fn = TourTimers[i].Value;
+				TourTimers.RemoveAt(i);
+				Fn();
+			}
+			else ++i;
+		}
 		TickPhotoTour(DeltaSeconds);
+	}
+
+	if (UGladFXSubsystem* FX = UGladFXSubsystem::Get(this))
+	{
+		const bool bInGameNow = GI() && GI()->bInGame;
+		const EGLocation Loc = bInGameNow ? Profile().Location : EGLocation::Village;
+		float Crowd = 0.f;
+		if (FightPhase != EFightPhase::None && !bSpar)
+		{
+			Crowd = Loc == EGLocation::Rome ? 1.f : (Loc == EGLocation::Town ? 0.8f : 0.55f);
+			if (FightPhase == EFightPhase::Outro) Crowd *= 1.2f;
+		}
+		FX->UpdateAtmosphere(Loc != EGLocation::Village, bInGameNow ? Profile().Hour : 10.f, Crowd);
 	}
 
 	if (!GI() || !GI()->bInGame || !World) return;
 
 	APlayerGladiator* Pl = GetPlayer();
 	FGladiatorProfile& P = Profile();
+
+	if (P.Denarii > LastDenarii && LastDenarii >= 0)
+	{
+		if (UGladFXSubsystem* FX = UGladFXSubsystem::Get(this)) FX->PlayUISound(EGladSound::Coin);
+	}
+	LastDenarii = P.Denarii;
 
 	if (FightPhase != EFightPhase::None)
 	{
@@ -1007,6 +1081,13 @@ void AGladiatorGameMode::BeginBout(const FOpponentDef& Def, bool bInSpar)
 
 	CurrentFoe = Def;
 	bSpar = bInSpar;
+	if (UGladFXSubsystem* FX = UGladFXSubsystem::Get(this)) FX->ClearStains();
+	Pl->ClearWounds();
+	if (!bParryTipShown)
+	{
+		bParryTipShown = true;
+		Notify(TEXT("Tip: raise your shield just as a blow lands to PARRY. A parried fighter is open to a riposte."), Gold, 9.f);
+	}
 
 	FVector PlayerSpot, FoeSpot;
 	if (bSpar)
@@ -1256,6 +1337,16 @@ void AGladiatorGameMode::TickPhotoTour(float Dt)
 	UGladiatorGameInstance* G = GI();
 	FGladiatorProfile& P = G->Profile;
 	auto Pl = [this] { return GetPlayer(); };
+	auto After = [this](double Seconds, TFunction<void()> Fn) { TourTimers.Add({ FPlatformTime::Seconds() + Seconds, MoveTemp(Fn) }); };
+	// Face the player and the opponent at sword's length, AI paused, for staged combat shots.
+	auto Duel = [this, Pl] {
+		if (!Opponent || !Pl()) return;
+		Opponent->bActive = false;
+		Pl()->SetLockTarget(nullptr);
+		Pl()->SetActorLocationAndRotation(World->ArenaCenter + FVector(0, 110, 100), FRotator(0, -90, 0));
+		Opponent->SetActorLocationAndRotation(World->ArenaCenter + FVector(0, -70, 100), FRotator(0, 90, 0));
+		if (AController* C = Pl()->GetController()) C->SetControlRotation(FRotator(-12, -60, 0));
+	};
 
 	// Each entry runs on its own beat, so a screenshot never catches a teleport mid-frame.
 	TArray<TFunction<void()>> Steps;
@@ -1287,6 +1378,18 @@ void AGladiatorGameMode::TickPhotoTour(float Dt)
 			[&] { },
 			[&] { Pl()->TryLightAttack(); },
 			[&] { Shot(TEXT("12_bout_fight")); },
+			[&] { Duel(); },
+			[&] { Pl()->TryHeavyAttack(); After(0.95, [this] { Shot(TEXT("12b_heavy_hit_blood")); }); },
+			[&] { Duel(); },
+			[&] {
+				// Parry: the guard goes up 0.12 s into the opponent's cut, inside the parry window.
+				Opponent->TryLightAttack();
+				After(0.12, [this] { if (GetPlayer()) GetPlayer()->SetBlocking(true); });
+				After(0.44, [this] { Shot(TEXT("12c_parry")); });
+				After(0.6, [this] { if (APlayerGladiator* Me = GetPlayer()) { Me->SetBlocking(false); Me->TryLightAttack(); } });
+				After(1.0, [this] { Shot(TEXT("12d_riposte")); });
+			},
+			[&] { if (Opponent) Opponent->bActive = true; },
 			[&] { Pl()->SetFirstPerson(true); },
 			[&] { Shot(TEXT("13_bout_first_person")); },
 			[&] { Pl()->SetFirstPerson(false); if (Opponent) Opponent->ReceiveHit(Pl(), 9999.f, true); },

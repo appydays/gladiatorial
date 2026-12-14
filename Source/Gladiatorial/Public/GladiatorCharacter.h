@@ -74,7 +74,15 @@ public:
 	void SetBlocking(bool bWantsBlock);
 	bool TryDodge(const FVector& WorldDirection);
 	void StartWorking(float Duration);
-	void ReceiveHit(AGladiatorCharacter* Attacker, float Damage, bool bHeavy);
+	void ReceiveHit(AGladiatorCharacter* Attacker, float Damage, bool bHeavy, bool bCrit = false);
+	/** Seconds since the guard went up: a blow that lands early in a fresh guard is parried. */
+	float ParryWindow() const { return 0.16f + Agility / 600.f; }
+	/** Was this fighter parried just now? Their next hit taken is a riposte. */
+	bool IsOpenToRiposte() const;
+
+	/** Blood marks on the body from this fight (cleared on Revive). */
+	void AddWound(const FVector& WorldPos);
+	void ClearWounds();
 	void Revive(float HealthFraction);
 
 	bool IsDead() const { return State == ECombatState::Dead; }
@@ -98,6 +106,10 @@ public:
 	DECLARE_MULTICAST_DELEGATE_FourParams(FOnHitLanded, AGladiatorCharacter*, AActor*, float, bool);
 	FOnHitLanded OnHitLanded;
 
+	/** Fired when this fighter parries a blow (defender, attacker). */
+	DECLARE_MULTICAST_DELEGATE_TwoParams(FOnParry, AGladiatorCharacter*, AGladiatorCharacter*);
+	FOnParry OnParry;
+
 protected:
 	virtual void BeginPlay() override;
 
@@ -106,6 +118,12 @@ protected:
 	void DoHitCheck(bool bHeavy);
 	void EnterState(ECombatState NewState, float Duration);
 	float AttackDuration(bool bHeavy) const;
+
+	/** Swap the placeholder body for a skeletal mesh if one is set in Gladiatorial Art settings. */
+	void ApplyArt(bool bFemale);
+	void PlayStateMontage(ECombatState NewState, float Duration);
+	/** True once a real skeletal mesh has replaced the primitive body. */
+	bool bUseSkeletal = false;
 
 	UStaticMeshComponent* MakePart(const TCHAR* Name, USceneComponent* Parent, UStaticMesh* Mesh,
 		const FVector& Loc, const FRotator& Rot, const FVector& Scale);
@@ -141,6 +159,14 @@ protected:
 	UPROPERTY(VisibleAnywhere) TObjectPtr<UStaticMeshComponent> Trident;
 	UPROPERTY(VisibleAnywhere) TObjectPtr<UStaticMeshComponent> ShieldRound;
 	UPROPERTY(VisibleAnywhere) TObjectPtr<UStaticMeshComponent> ShieldScutum;
+
+	UPROPERTY() TArray<TObjectPtr<UStaticMeshComponent>> Wounds;
+
+	double BlockStartedAt = -10.0;
+	double PrevBlockStartedAt = -10.0;
+	double RiposteUntil = -10.0;
+	bool bSwingSoundDone = false;
+	float LastStepSign = 0.f;
 
 	ECombatState State = ECombatState::Idle;
 	float StateTime = 0.f;

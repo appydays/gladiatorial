@@ -30,6 +30,9 @@ public:
 	AGladiatorCharacter* GetLockTarget() const { return LockTarget.Get(); }
 	AInteractable* GetFocusInteractable() const { return FocusInteractable.Get(); }
 
+	/** Camera shake: trauma 0..1 decays over time; the shake is trauma squared. */
+	void AddTrauma(float Amount) { Trauma = FMath::Min(1.f, Trauma + Amount); }
+
 	/** On-screen touch buttons call these (see GladiatorHUD). */
 	void TouchButton(FName Button, bool bPressed);
 
@@ -79,4 +82,7 @@ protected:
 	bool bSprinting = false;
 	FVector2D LastMoveInput = FVector2D::ZeroVector;
 	float MoveInputAge = 0.f;
+	float Trauma = 0.f;
+	float ShakeClock = 0.f;
+	void UpdateShake();
 };

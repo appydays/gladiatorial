@@ -26,6 +26,7 @@ Useful flags (development builds only):
 |---|---|
 | `-touchui` | Shows the phone/tablet on-screen controls on desktop |
 | `-phototour` | Plays through the game automatically, saves screenshots to `Saved/Tour/`, then quits. It never touches your save |
+| `-dumpaudio` | Writes every synthesized sound effect and loop to `Saved/Audio/*.wav` |
 | `F9` in game | Skips 7 days and adds 100 denarii, for testing the age gates |
 
 ## Controls
@@ -37,7 +38,7 @@ Useful flags (development builds only):
 | Use / talk | E | X / Square | USE |
 | Light cut | Left click | RB | Cut |
 | Heavy blow | F or middle click | RT | Heavy |
-| Shield (hold) | Right click | LT | Shield |
+| Shield (hold) | Right click | LT | Shield. Raise it just as a blow lands to **parry** |
 | Dodge roll | Space | B / Circle | Roll |
 | Lock on | Q | R3 | Lock |
 | 1st / 3rd person | V | D-pad up | View |
@@ -54,6 +55,7 @@ Useful flags (development builds only):
 - **Training.** Strike the palus to raise Skill, lift stones for Strength, and spar with the Doctore (nobody dies) for Skill and Agility. Gains shrink as a stat rises.
 - **Combat.** Light cuts and heavy blows, each with a wind-up, an impact and a recovery. Holding the shield drains stamina, and the guard breaks when stamina runs out. Dodge rolls have invulnerability frames, and there are staggers, knockback, critical hits from Skill, and armour reduction. Opponent AI reads your wind-ups and blocks or dodges according to its Skill.
 - **Career.** 11 named opponents across the three arenas, with fighting styles (Tiro, Murmillo, Thraex, Retiarius, Secutor, Hoplomachus) ending with Tigris, the champion. Winning gives prize money, Fama and injuries. Losing means the crowd decides: *missio* (spared, badly hurt) or death, which reloads the save made before the bout.
+- **Feel.** Hit-stop, camera shake, sparks, moderate blood (spray, sand stains, wounds), slow motion on the killing blow, a crowd that reacts, and synthesized sound throughout: blades, shields, footsteps, birds, crickets and the arena crowd. Parry and riposte. Settings cover volume, blood on/off, shake and hit-stop.
 - **Economy.** Taberna (meals, wine, dice), medicus, and an armourer with 4 weapon tiers and 4 armour tiers.
 - **Saving.** Autosaves on sleep, before bouts and on travel. Manual save is in the menu.
 - **Platforms.** Keyboard and mouse, gamepad, and touch (virtual stick plus buttons). Landscape iOS and Android settings are already in the config.
@@ -70,9 +72,11 @@ Useful flags (development builds only):
 | `Townsfolk` | Ambient people |
 | `Interactable` | Beds, NPCs, chore points, palus, arena gate, travel cart |
 | `WorldBuilder` | Procedural village / Capua / Rome, lighting, crowd |
-| `GladiatorHUD` | All UI: bars, objective marker, menus, profile, touch controls |
+| `GladiatorHUD` | All UI: bars, objective marker, menus, profile, touch controls, combat callouts |
+| `GladFX`, `GladSynth` | Game feel: hit-stop, shake, particles, stains, sound playback; the sound synthesizer |
+| `GladArtSettings` | Project Settings > Game > Gladiatorial Art: slots for Fab meshes, animations and sounds (see `Docs/ArtPipeline.md`) |
 | `GladiatorGameInstance`, `GladiatorSaveGame` | Persistent profile and save slot |
 
 ## Why everything is code
 
-This machine has the engine but none of Epic's template content (no Mannequin, no animations). So the slice has no binary assets at all: buildings, people, sky and UI are all generated at runtime. That keeps it buildable on any machine with UE 5.8 and easy to review in git. Real art plugs in at clear seams; see `Docs/GameDesign.md`, section 6.
+This machine has the engine but none of Epic's template content (no Mannequin, no animations). So the slice has no binary assets at all: buildings, people, sky and UI are all generated at runtime. That keeps it buildable on any machine with UE 5.8 and easy to review in git. Real art plugs in at clear seams: see `Docs/ArtPipeline.md` for the Fab shopping list and where each asset goes.

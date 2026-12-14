@@ -41,6 +41,7 @@ protected:
 	void DrawObjective(AGladiatorGameMode* GM, APlayerGladiator* P);
 	void DrawFight(AGladiatorGameMode* GM, APlayerGladiator* P);
 	void DrawMessages(AGladiatorGameMode* GM);
+	void DrawFloatTexts();
 	void DrawMenu(AGladiatorGameMode* GM);
 	void DrawProfile(AGladiatorGameMode* GM);
 	void DrawTouchControls(AGladiatorGameMode* GM, APlayerGladiator* P);
