@@ -38,7 +38,7 @@ All art is still code-generated greybox: engine basic shapes, tinted. No binary 
 ## Git
 
 - Remote: `https://github.com/appydays/gladiatorial.git`, branch `main`.
-- `1e0f112` (M0) is pushed. Later commits (M1 and this file) are **local only unless pushed**. Run `git status` / `git log origin/main..` to check, and ask the owner before pushing.
+- Everything up to the parking point (M0, M1 and this file) was pushed on 14 Dec 2026. Ask the owner before pushing new work.
 - `Build/Mac/gladiatorial.PackageVersionCounter` changes on every package run; it's harmless.
 
 ## Build, run, test (macOS)
